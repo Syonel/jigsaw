@@ -1,0 +1,9 @@
+body {
+	background-color: #555;
+	font-family: sans-serif;
+	padding: 2rem;
+}
+
+canvas {
+	border: black 1px solid;
+}
