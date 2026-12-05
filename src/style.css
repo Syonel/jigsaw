@@ -1,9 +1,14 @@
+html {
+	overflow: hidden;
+}
+
 body {
 	background-color: #555;
 	font-family: sans-serif;
-	padding: 2rem;
+	margin: 0;
 }
 
 canvas {
-	border: black 1px solid;
+	width: 100vw;
+	height: 100vh;
 }
