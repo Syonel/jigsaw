@@ -504,6 +504,9 @@ const buildJigsaw = async (imgArr: Uint8Array<ArrayBuffer>, state?: SaveState) =
 				jigsaw.sections.splice(index, 1);
 			}
 		}
+		if (jigsaw.sections.length === 1) {
+			alert("Finished");
+		}
 		jigsaw.activeSection = null;
 		saveState(jigsaw);
 	};
@@ -603,7 +606,6 @@ stateDB.onsuccess = () => load();
 	outline of puzzle
 	limit boardspace / zoom
 	import/settings dialog
-	save state
 	sounds
 	anomiation?
 	rotation?
