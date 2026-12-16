@@ -345,13 +345,24 @@ const saveState = async (jigsaw: Jigsaw) => {
 	objectStore.put(saveObject, 1);
 };
 
+const getPieces = () => {
+	const elem: HTMLInputElement | null = document.getElementById("pieces") as HTMLInputElement;
+	if (elem) {
+		const value = Number.parseInt(elem.value);
+		if (Number.isFinite(value) && value > 0) {
+			return value;
+		}
+	}
+	return 100;
+};
+
 const buildJigsaw = async (imgArr: Uint8Array<ArrayBuffer>, state?: SaveState) => {
 	let img = new Image();
 	img.src = URL.createObjectURL(new Blob([imgArr]));
 
 	await img.decode();
 
-	const tileInfo = getTileInfo(img.width / img.height, state?.tileCount ?? 10);
+	const tileInfo = getTileInfo(img.width / img.height, state?.tileCount ?? getPieces());
 
 	let sections: Section[] = [];
 
@@ -608,6 +619,7 @@ stateDB.onsuccess = () => load();
 	outline of puzzle
 	limit boardspace / zoom
 	import/settings dialog
+	zoom on mobile
 	sounds
 	anomiation?
 	rotation?
