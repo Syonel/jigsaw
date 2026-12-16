@@ -15,6 +15,7 @@ export default defineConfig({
 			}
 		}
 	},
+	base: '/jigsaw/',
 	resolve: {
 		alias: {
 			'@': path.resolve(import.meta.dirname, 'src'), // Optional alias for cleaner imports
