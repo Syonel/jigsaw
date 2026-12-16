@@ -7,22 +7,22 @@ canvas.width = parseFloat(getComputedStyle(canvas).width);
 canvas.height = parseFloat(getComputedStyle(canvas).height);
 
 
-const randomOffset = (max: number) => {
-	return Math.random() * max * 2 - max;
+const randomOffset = (max: number, rng: () => number) => {
+	return rng() * max * 2 - max;
 };
 
 type BezierTuple = [number, number, number, number, number, number];
 
-const getCurve = (p1: [number, number], p7: [number, number]) => {
-	let direction = Math.random() < 0.5 ? -1 : 1;
+const getCurve = (p1: [number, number], p7: [number, number], rng: () => number) => {
+	let direction = rng() < 0.5 ? -1 : 1;
 
 
-	let pieceBump = randomOffset(10);
-	let pipCenter = randomOffset(10);
-	let pipLeft = -17 + randomOffset(7);
-	let pipRight = 17 + randomOffset(7);
-	let pipGap = 15 + randomOffset(5);
-	let pipTop = 15 * direction + randomOffset(5);
+	let pieceBump = randomOffset(10, rng);
+	let pipCenter = randomOffset(10, rng);
+	let pipLeft = -17 + randomOffset(7, rng);
+	let pipRight = 17 + randomOffset(7, rng);
+	let pipGap = 15 + randomOffset(5, rng);
+	let pipTop = 15 * direction + randomOffset(5, rng);
 
 	let center: [number, number] = [(p1[0] + p7[0]) / 2, (p1[1] + p7[1]) / 2];
 
@@ -54,6 +54,42 @@ const getCurve = (p1: [number, number], p7: [number, number]) => {
 	return curves;
 };
 
+type RandomPaths = {
+	offsets: { x: number, y: number; }[][];
+	colPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][];
+	rowPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][];
+};
+
+const createRandomPaths = (tileInfo: TileInfo, rng: () => number): RandomPaths => {
+	let offsets: { x: number, y: number; }[][] = [];
+	for (let x = 0; x <= tileInfo.cols; ++x) {
+		offsets.push([]);
+		for (let y = 0; y <= tileInfo.rows; ++y) {
+			offsets[x]![y] = { x: x === 0 || x === tileInfo.cols ? 0 : randomOffset(10, rng), y: y === 0 || y === tileInfo.rows ? 0 : randomOffset(10, rng) };
+		}
+	}
+	let colPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][] = [];
+	let rowPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][] = [];
+	for (let y = 0; y < tileInfo.rows; ++y) {
+		colPaths.push([]);
+		for (let x = 0; x < tileInfo.cols - 1; ++x) {
+			let curve = getCurve([y * tileInfo.tileHeight + offsets[x + 1]![y]!.y, (x + 1) * tileInfo.tileWidth + offsets[x + 1]![y]!.x], [(y + 1) * tileInfo.tileHeight + offsets[x + 1]![y + 1]!.y, (x + 1) * tileInfo.tileWidth + offsets[x + 1]![y + 1]!.x], rng);
+			colPaths[y]!.push(curve);
+		}
+	}
+
+	for (let x = 0; x < tileInfo.cols; ++x) {
+		rowPaths.push([]);
+		for (let y = 0; y < tileInfo.rows - 1; ++y) {
+			let curve = getCurve([x * tileInfo.tileWidth + offsets[x]![y + 1]!.x, (y + 1) * tileInfo.tileHeight + offsets[x]![y + 1]!.y,], [(x + 1) * tileInfo.tileWidth + offsets[x + 1]![y + 1]!.x, (y + 1) * tileInfo.tileHeight + offsets[x + 1]![y + 1]!.y], rng);
+			rowPaths[x]!.push(curve);
+		}
+	}
+	return {
+		offsets, colPaths, rowPaths
+	};
+};
+
 const swivel = (t: BezierTuple): BezierTuple => {
 	return [t[1], t[0], t[3], t[2], t[5], t[4]];
 };
@@ -64,27 +100,13 @@ const uploadImage = async (e: Event) => {
 		return;
 	}
 	let file = input.files.item(0)!;
-	let base64 = new Uint8Array(await file.arrayBuffer()).toBase64();
+	let arr = new Uint8Array(await file.arrayBuffer());
 
-	localStorage.setItem("jigsaw-image", base64);
-
-	loadImage();
+	buildJigsaw(arr);
 };
 document.getElementById("fileSelect")?.addEventListener("change", uploadImage);
 
-const loadImage = () => {
-	let base64 = localStorage.getItem("jigsaw-image");
-	if (!base64) return;
 
-	let arr = Uint8Array.fromBase64(base64);
-	let img = new Image();
-	img.src = URL.createObjectURL(new Blob([arr]));
-
-	img.onload = () => {
-		buildJigsaw(img);
-	};
-};
-loadImage();
 
 
 if (!document.fullscreenEnabled) {
@@ -105,26 +127,36 @@ type Tile = {
 	col: number;
 	row: number;
 	path: Path2D;
+	tileId: number;
+};
+
+type AABB = {
+	minX: number;
+	maxX: number;
+	minY: number;
+	maxY: number;
 };
 
 type Section = {
 	offset: { x: number, y: number; };
 	tiles: Tile[];
-	aabb: { minX: number, maxX: number, minY: number, maxY: number; };
+	aabb: AABB;
+};
+
+type TileInfo = {
+	cols: number;
+	rows: number;
+	tileWidth: number;
+	tileHeight: number;
+	puzzleWidth: number;
+	puzzleHeight: number;
+	borderSize: number;
+	totalWidth: number;
+	totalHeight: number;
 };
 
 type Jigsaw = {
-	tileInfo: {
-		cols: number;
-		rows: number;
-		tileWidth: number;
-		tileHeight: number;
-		puzzleWidth: number;
-		puzzleHeight: number;
-		borderSize: number;
-		totalWidth: number;
-		totalHeight: number;
-	};
+	tileInfo: TileInfo;
 
 	sections: Section[];
 	image: HTMLImageElement;
@@ -133,6 +165,9 @@ type Jigsaw = {
 	zoom: number,
 	offset: { x: number, y: number; };
 	activeSection: Section | null;
+
+	seeds: [number, number, number, number];
+	imageArray: Uint8Array<ArrayBuffer>;
 };
 
 const SNAP_THRESHOLD = 20;
@@ -147,14 +182,14 @@ const tilesNextToEachOther = (t1: Tile, t2: Tile) => {
 	return false;
 };
 
-const updateAABB = (aabb: Section["aabb"], x: number, y: number) => {
+const updateAABB = (aabb: AABB, x: number, y: number) => {
 	aabb.minX = Math.min(aabb.minX, x);
 	aabb.maxX = Math.max(aabb.maxX, x);
 	aabb.minY = Math.min(aabb.minY, y);
 	aabb.maxY = Math.max(aabb.maxY, y);
 };
 
-const joinAABB = (aabb1: Section["aabb"], aabb2: Section["aabb"]) => {
+const joinAABB = (aabb1: AABB, aabb2: AABB) => {
 	return {
 		minX: Math.min(aabb1.minX, aabb2.minX),
 		maxX: Math.max(aabb1.maxX, aabb2.maxX),
@@ -163,53 +198,53 @@ const joinAABB = (aabb1: Section["aabb"], aabb2: Section["aabb"]) => {
 	};
 };
 
-const moveTo = (path: Path2D, aabb: Section["aabb"], x: number, y: number) => {
+const moveTo = (path: Path2D, aabb: AABB, x: number, y: number) => {
 	path.moveTo(x, y);
 	updateAABB(aabb, x, y);
 };
-const lineTo = (path: Path2D, aabb: Section["aabb"], x: number, y: number) => {
+const lineTo = (path: Path2D, aabb: AABB, x: number, y: number) => {
 	path.lineTo(x, y);
 	updateAABB(aabb, x, y);
 };
-const bezierCurveTo = (path: Path2D, aabb: Section["aabb"], b: BezierTuple) => {
+const bezierCurveTo = (path: Path2D, aabb: AABB, b: BezierTuple) => {
 	path.bezierCurveTo(...b);
 	updateAABB(aabb, b[4], b[5]);
 };
 
-const createTile = (col: number, row: number, offsets: { x: number, y: number; }[][], colPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][], rowPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][], jigsaw: Jigsaw): [Tile, Section["aabb"]] => {
+const createTile = (col: number, row: number, paths: RandomPaths, jigsaw: Jigsaw, tileId: number): [Tile, AABB] => {
 	let aabb = { minX: Number.MAX_VALUE, maxX: Number.MIN_VALUE, minY: Number.MAX_VALUE, maxY: Number.MIN_VALUE };
 	let path = new Path2D();
-	moveTo(path, aabb, col * jigsaw.tileInfo.tileWidth + offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col]![row]!.y);
+	moveTo(path, aabb, col * jigsaw.tileInfo.tileWidth + paths.offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + paths.offsets[col]![row]!.y);
 	if (row === 0) {
-		lineTo(path, aabb, (col + 1) * jigsaw.tileInfo.tileWidth + offsets[col + 1]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col + 1]![row]!.y);
+		lineTo(path, aabb, (col + 1) * jigsaw.tileInfo.tileWidth + paths.offsets[col + 1]![row]!.x, row * jigsaw.tileInfo.tileHeight + paths.offsets[col + 1]![row]!.y);
 	} else {
-		for (let b of rowPaths[col]![row - 1]!.forward) {
+		for (let b of paths.rowPaths[col]![row - 1]!.forward) {
 			bezierCurveTo(path, aabb, b);
 		}
 	}
-	if (col >= colPaths[0]!.length) {
-		lineTo(path, aabb, (col + 1) * jigsaw.tileInfo.tileWidth + offsets[col + 1]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + offsets[col + 1]![row + 1]!.y);
+	if (col >= paths.colPaths[0]!.length) {
+		lineTo(path, aabb, (col + 1) * jigsaw.tileInfo.tileWidth + paths.offsets[col + 1]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + paths.offsets[col + 1]![row + 1]!.y);
 	} else {
-		for (let b of colPaths[row]![col]!.forward) {
+		for (let b of paths.colPaths[row]![col]!.forward) {
 			bezierCurveTo(path, aabb, swivel(b));
 		}
 	}
-	if (row >= rowPaths[0]!.length) {
-		lineTo(path, aabb, col * jigsaw.tileInfo.tileWidth + offsets[col]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + offsets[col]![row + 1]!.y);
+	if (row >= paths.rowPaths[0]!.length) {
+		lineTo(path, aabb, col * jigsaw.tileInfo.tileWidth + paths.offsets[col]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + paths.offsets[col]![row + 1]!.y);
 	} else {
-		for (let b of rowPaths[col]![row]!.backward) {
+		for (let b of paths.rowPaths[col]![row]!.backward) {
 			bezierCurveTo(path, aabb, b);
 		}
 	}
 	if (col === 0) {
-		lineTo(path, aabb, col * jigsaw.tileInfo.tileWidth + offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col]![row]!.y);
+		lineTo(path, aabb, col * jigsaw.tileInfo.tileWidth + paths.offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + paths.offsets[col]![row]!.y);
 	} else {
-		for (let b of colPaths[row]![col - 1]!.backward) {
+		for (let b of paths.colPaths[row]![col - 1]!.backward) {
 			bezierCurveTo(path, aabb, swivel(b));
 		}
 	}
 	path.closePath();
-	return [{ col, row, path }, aabb];
+	return [{ col, row, path, tileId }, aabb];
 };
 
 const getTileInfo = (aspectRatio: number, targetPieces: number) => {
@@ -253,7 +288,7 @@ const calculateScaledImage = (jigsaw: Jigsaw) => {
 	scaledCtx.drawImage(jigsaw.image, 0, 0, jigsaw.scaledImage.width, jigsaw.scaledImage.height);
 };
 
-const getSectionOffset = (aabb: Section["aabb"], tileInfo: Jigsaw["tileInfo"]) => {
+const getSectionOffset = (aabb: AABB, tileInfo: TileInfo) => {
 	while (true) {
 		let x = Math.random() * (tileInfo.totalWidth - aabb.maxX + aabb.minX) - aabb.minX;
 		let y = Math.random() * (tileInfo.totalHeight - aabb.maxY + aabb.minY) - aabb.minY;
@@ -275,44 +310,59 @@ const shuffleArray = (array: any[]) => {
 	}
 };
 
-const buildJigsaw = (img: HTMLImageElement) => {
+const sfc32 = (a: number, b: number, c: number, d: number) => {
+	return () => {
+		a |= 0; b |= 0; c |= 0; d |= 0;
+		let t = (a + b | 0) + d | 0;
+		d = d + 1 | 0;
+		a = b ^ b >>> 9;
+		b = c + (c << 3) | 0;
+		c = (c << 21 | c >>> 11);
+		c = c + t | 0;
+		return (t >>> 0) / 4294967296;
+	};
+};
 
-	const tileInfo = getTileInfo(img.width / img.height, 1000);
+type SaveState = {
+	tileCount: number;
+	seeds: [number, number, number, number];
+	img: Uint8Array<ArrayBuffer>;
+	sections: { tiles: number[], offset: { x: number, y: number; }; }[];
+};
 
+const saveState = async (jigsaw: Jigsaw) => {
+	const saveObject: SaveState = {
+		tileCount: jigsaw.tileInfo.cols * jigsaw.tileInfo.rows,
+		seeds: jigsaw.seeds,
+		img: jigsaw.imageArray,
+		sections: jigsaw.sections.map(s => ({
+			tiles: s.tiles.map(t => t.tileId),
+			offset: s.offset,
+		}))
+	};
+	const transaction = stateDB.result.transaction("jigsaw-saves", "readwrite");
+	const objectStore = transaction.objectStore("jigsaw-saves");
+	objectStore.put(saveObject, 1);
+};
 
-	let offsets: { x: number, y: number; }[][] = [];
-	for (let x = 0; x <= tileInfo.cols; ++x) {
-		offsets.push([]);
-		for (let y = 0; y <= tileInfo.rows; ++y) {
-			offsets[x]![y] = { x: x === 0 || x === tileInfo.cols ? 0 : randomOffset(10), y: y === 0 || y === tileInfo.rows ? 0 : randomOffset(10) };
-		}
-	}
-	let colPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][] = [];
-	let rowPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][] = [];
-	for (let y = 0; y < tileInfo.rows; ++y) {
-		colPaths.push([]);
-		for (let x = 0; x < tileInfo.cols - 1; ++x) {
-			let curve = getCurve([y * tileInfo.tileHeight + offsets[x + 1]![y]!.y, (x + 1) * tileInfo.tileWidth + offsets[x + 1]![y]!.x], [(y + 1) * tileInfo.tileHeight + offsets[x + 1]![y + 1]!.y, (x + 1) * tileInfo.tileWidth + offsets[x + 1]![y + 1]!.x]);
-			colPaths[y]!.push(curve);
-		}
-	}
+const buildJigsaw = async (imgArr: Uint8Array<ArrayBuffer>, state?: SaveState) => {
+	let img = new Image();
+	img.src = URL.createObjectURL(new Blob([imgArr]));
 
-	for (let x = 0; x < tileInfo.cols; ++x) {
-		rowPaths.push([]);
-		for (let y = 0; y < tileInfo.rows - 1; ++y) {
-			let curve = getCurve([x * tileInfo.tileWidth + offsets[x]![y + 1]!.x, (y + 1) * tileInfo.tileHeight + offsets[x]![y + 1]!.y,], [(x + 1) * tileInfo.tileWidth + offsets[x + 1]![y + 1]!.x, (y + 1) * tileInfo.tileHeight + offsets[x + 1]![y + 1]!.y]);
-			rowPaths[x]!.push(curve);
-		}
-	}
+	await img.decode();
 
+	const tileInfo = getTileInfo(img.width / img.height, state?.tileCount ?? 10);
 
 	let sections: Section[] = [];
 
+	const seedgen = () => (Math.random() * 2 ** 32) >>> 0;
+	let seeds: [number, number, number, number] = state?.seeds ?? [seedgen(), seedgen(), seedgen(), seedgen()];
 
 	let jigsaw: Jigsaw = {
 		tileInfo,
 		sections,
 		image: img,
+		imageArray: imgArr,
 		zoom: 1,
 		offset: {
 			x: 0,
@@ -320,19 +370,42 @@ const buildJigsaw = (img: HTMLImageElement) => {
 		},
 		activeSection: null,
 		scaledImage: null,
+		seeds,
 	};
 
+	const rng = sfc32(...seeds);
+
+	const randomPaths = createRandomPaths(tileInfo, rng);
+
+	const tiles = new Map<number, [Tile, AABB]>();
+
+	let tileId = 0;
 	for (let col = 0; col < tileInfo.cols; col++) {
 		for (let row = 0; row < tileInfo.rows; row++) {
-			const [tile, aabb] = createTile(col, row, offsets, colPaths, rowPaths, jigsaw);
+			tiles.set(tileId, createTile(col, row, randomPaths, jigsaw, tileId++));
+		}
+	}
+
+	if (state) {
+		for (let section of state.sections) {
+			let sectionTiles = section.tiles.map(t => tiles.get(t)!);
+			let aabb = sectionTiles.map(t => t[1]).reduce((a, b) => joinAABB(a, b));
+			sections.push({
+				offset: section.offset,
+				tiles: sectionTiles.map(t => t[0]),
+				aabb
+			});
+		}
+	} else {
+		for (let [tile, aabb] of tiles.values()) {
 			sections.push({
 				offset: getSectionOffset(aabb, tileInfo),
 				tiles: [tile],
 				aabb
 			});
 		}
+		shuffleArray(sections);
 	}
-	shuffleArray(sections);
 	jigsaw.zoom = Math.min(
 		canvas.width / tileInfo.totalWidth,
 		canvas.height / tileInfo.totalHeight,
@@ -342,6 +415,7 @@ const buildJigsaw = (img: HTMLImageElement) => {
 		y: (canvas.height / jigsaw.zoom - tileInfo.totalHeight) / 2
 	};
 	calculateScaledImage(jigsaw);
+	saveState(jigsaw);
 
 	drawJigsaw(jigsaw);
 	canvas.addEventListener("wheel", (e: WheelEvent) => {
@@ -406,7 +480,7 @@ const buildJigsaw = (img: HTMLImageElement) => {
 		jigsaw.activeSection.offset.x = (moveCoords.originX + (e.offsetX - moveCoords.mouseX) / jigsaw.zoom);
 		jigsaw.activeSection.offset.y = (moveCoords.originY + (e.offsetY - moveCoords.mouseY) / jigsaw.zoom);
 	});
-	canvas.addEventListener("mouseup", (_: MouseEvent) => {
+	const mouseUpEvent = (_: MouseEvent) => {
 		dragging = false;
 		if (!jigsaw.activeSection) {
 			return;
@@ -431,7 +505,10 @@ const buildJigsaw = (img: HTMLImageElement) => {
 			}
 		}
 		jigsaw.activeSection = null;
-	});
+		saveState(jigsaw);
+	};
+	canvas.addEventListener("mouseup", mouseUpEvent);
+	canvas.addEventListener("mouseleave", mouseUpEvent);
 	document.addEventListener("keypress", (e: KeyboardEvent) => {
 		if (e.key === "w") {
 			jigsaw.offset.y += 10 / jigsaw.zoom;
@@ -502,6 +579,25 @@ const drawJigsaw = (jigsaw: Jigsaw) => {
 
 	requestAnimationFrame(() => drawJigsaw(jigsaw));
 };
+
+const stateDB = window.indexedDB.open("jigsaw-db", 1);
+stateDB.onupgradeneeded = () => {
+	const db = stateDB.result;
+	db.createObjectStore("jigsaw-saves", { autoIncrement: true });
+};
+
+const load = () => {
+	const transaction = stateDB.result.transaction("jigsaw-saves", "readonly");
+	const objectStore = transaction.objectStore("jigsaw-saves");
+	const request = objectStore.get(1);
+	request.onsuccess = () => {
+		if (request.result) {
+			const state: SaveState = request.result;
+			buildJigsaw(state.img, state);
+		}
+	};
+};
+stateDB.onsuccess = () => load();
 
 /*TODO:
 	outline of puzzle
