@@ -86,13 +86,18 @@ const loadImage = () => {
 };
 loadImage();
 
-document.getElementById("fullscreen")?.addEventListener("click", (e: MouseEvent) => {
-	if (!document.fullscreenElement) {
-		document.body.requestFullscreen();
-	} else {
-		document.exitFullscreen();
-	}
-});
+
+if (!document.fullscreenEnabled) {
+	document.getElementById("fullscreen")?.remove();
+} else {
+	document.getElementById("fullscreen")?.addEventListener("click", (e: MouseEvent) => {
+		if (!document.fullscreenElement) {
+			document.body.requestFullscreen();
+		} else {
+			document.exitFullscreen();
+		}
+	});
+}
 
 
 
@@ -105,6 +110,7 @@ type Tile = {
 type Section = {
 	offset: { x: number, y: number; };
 	tiles: Tile[];
+	aabb: { minX: number, maxX: number, minY: number, maxY: number; };
 };
 
 type Jigsaw = {
@@ -113,6 +119,11 @@ type Jigsaw = {
 		rows: number;
 		tileWidth: number;
 		tileHeight: number;
+		puzzleWidth: number;
+		puzzleHeight: number;
+		borderSize: number;
+		totalWidth: number;
+		totalHeight: number;
 	};
 
 	sections: Section[];
@@ -136,41 +147,69 @@ const tilesNextToEachOther = (t1: Tile, t2: Tile) => {
 	return false;
 };
 
-const createTile = (col: number, row: number, offsets: { x: number, y: number; }[][], colPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][], rowPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][], jigsaw: Jigsaw): Tile => {
+const updateAABB = (aabb: Section["aabb"], x: number, y: number) => {
+	aabb.minX = Math.min(aabb.minX, x);
+	aabb.maxX = Math.max(aabb.maxX, x);
+	aabb.minY = Math.min(aabb.minY, y);
+	aabb.maxY = Math.max(aabb.maxY, y);
+};
+
+const joinAABB = (aabb1: Section["aabb"], aabb2: Section["aabb"]) => {
+	return {
+		minX: Math.min(aabb1.minX, aabb2.minX),
+		maxX: Math.max(aabb1.maxX, aabb2.maxX),
+		minY: Math.min(aabb1.minY, aabb2.minY),
+		maxY: Math.max(aabb1.maxY, aabb2.maxY),
+	};
+};
+
+const moveTo = (path: Path2D, aabb: Section["aabb"], x: number, y: number) => {
+	path.moveTo(x, y);
+	updateAABB(aabb, x, y);
+};
+const lineTo = (path: Path2D, aabb: Section["aabb"], x: number, y: number) => {
+	path.lineTo(x, y);
+	updateAABB(aabb, x, y);
+};
+const bezierCurveTo = (path: Path2D, aabb: Section["aabb"], b: BezierTuple) => {
+	path.bezierCurveTo(...b);
+	updateAABB(aabb, b[4], b[5]);
+};
+
+const createTile = (col: number, row: number, offsets: { x: number, y: number; }[][], colPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][], rowPaths: { forward: BezierTuple[], backward: BezierTuple[]; }[][], jigsaw: Jigsaw): [Tile, Section["aabb"]] => {
+	let aabb = { minX: Number.MAX_VALUE, maxX: Number.MIN_VALUE, minY: Number.MAX_VALUE, maxY: Number.MIN_VALUE };
 	let path = new Path2D();
-	path.moveTo(col * jigsaw.tileInfo.tileWidth + offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col]![row]!.y);
+	moveTo(path, aabb, col * jigsaw.tileInfo.tileWidth + offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col]![row]!.y);
 	if (row === 0) {
-		path.lineTo((col + 1) * jigsaw.tileInfo.tileWidth + offsets[col + 1]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col + 1]![row]!.y);
+		lineTo(path, aabb, (col + 1) * jigsaw.tileInfo.tileWidth + offsets[col + 1]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col + 1]![row]!.y);
 	} else {
 		for (let b of rowPaths[col]![row - 1]!.forward) {
-			path.bezierCurveTo(...b);
+			bezierCurveTo(path, aabb, b);
 		}
 	}
 	if (col >= colPaths[0]!.length) {
-		path.lineTo((col + 1) * jigsaw.tileInfo.tileWidth + offsets[col + 1]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + offsets[col + 1]![row + 1]!.y);
+		lineTo(path, aabb, (col + 1) * jigsaw.tileInfo.tileWidth + offsets[col + 1]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + offsets[col + 1]![row + 1]!.y);
 	} else {
 		for (let b of colPaths[row]![col]!.forward) {
-			path.bezierCurveTo(...swivel(b));
+			bezierCurveTo(path, aabb, swivel(b));
 		}
 	}
 	if (row >= rowPaths[0]!.length) {
-		path.lineTo(col * jigsaw.tileInfo.tileWidth + offsets[col]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + offsets[col]![row + 1]!.y);
+		lineTo(path, aabb, col * jigsaw.tileInfo.tileWidth + offsets[col]![row + 1]!.x, (row + 1) * jigsaw.tileInfo.tileHeight + offsets[col]![row + 1]!.y);
 	} else {
 		for (let b of rowPaths[col]![row]!.backward) {
-			path.bezierCurveTo(...b);
+			bezierCurveTo(path, aabb, b);
 		}
 	}
 	if (col === 0) {
-		path.lineTo(col * jigsaw.tileInfo.tileWidth + offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col]![row]!.y);
+		lineTo(path, aabb, col * jigsaw.tileInfo.tileWidth + offsets[col]![row]!.x, row * jigsaw.tileInfo.tileHeight + offsets[col]![row]!.y);
 	} else {
 		for (let b of colPaths[row]![col - 1]!.backward) {
-			path.bezierCurveTo(...swivel(b));
+			bezierCurveTo(path, aabb, swivel(b));
 		}
 	}
 	path.closePath();
-	return {
-		col, row, path
-	};
+	return [{ col, row, path }, aabb];
 };
 
 const getTileInfo = (aspectRatio: number, targetPieces: number) => {
@@ -185,7 +224,21 @@ const getTileInfo = (aspectRatio: number, targetPieces: number) => {
 	} else {
 		tileHeight /= aspectError;
 	}
-	return { cols, rows, tileWidth, tileHeight };
+
+	const puzzleWidth = cols * tileWidth;
+	const puzzleHeight = rows * tileHeight;
+
+	//Border should be at least 3 tiles 
+	const borderSize = Math.max(
+		0.25 * (Math.sqrt(puzzleWidth * puzzleWidth + 18 * puzzleWidth * puzzleHeight + puzzleHeight * puzzleHeight) - puzzleWidth - puzzleHeight),
+		3 * tileWidth,
+		3 * tileHeight
+	);
+
+	const totalWidth = puzzleWidth + 2 * borderSize;
+	const totalHeight = puzzleHeight + 2 * borderSize;
+
+	return { cols, rows, tileWidth, tileHeight, puzzleWidth, puzzleHeight, borderSize, totalWidth, totalHeight };
 };
 
 const calculateScaledImage = (jigsaw: Jigsaw) => {
@@ -198,6 +251,28 @@ const calculateScaledImage = (jigsaw: Jigsaw) => {
 	const scaledCtx = jigsaw.scaledImage.getContext('2d')!;
 	scaledCtx.clearRect(0, 0, jigsaw.scaledImage.width, jigsaw.scaledImage.height);
 	scaledCtx.drawImage(jigsaw.image, 0, 0, jigsaw.scaledImage.width, jigsaw.scaledImage.height);
+};
+
+const getSectionOffset = (aabb: Section["aabb"], tileInfo: Jigsaw["tileInfo"]) => {
+	while (true) {
+		let x = Math.random() * (tileInfo.totalWidth - aabb.maxX + aabb.minX) - aabb.minX;
+		let y = Math.random() * (tileInfo.totalHeight - aabb.maxY + aabb.minY) - aabb.minY;
+
+		if (x + aabb.maxX > tileInfo.borderSize && x + aabb.minX < tileInfo.puzzleWidth + tileInfo.borderSize &&
+			y + aabb.maxY > tileInfo.borderSize && y + aabb.minY < tileInfo.puzzleHeight + tileInfo.borderSize
+		) {
+			continue;
+		}
+
+		return { x, y };
+	}
+};
+
+const shuffleArray = (array: any[]) => {
+	for (let i = array.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1));
+		[array[i], array[j]] = [array[j], array[i]];
+	}
 };
 
 const buildJigsaw = (img: HTMLImageElement) => {
@@ -238,7 +313,7 @@ const buildJigsaw = (img: HTMLImageElement) => {
 		tileInfo,
 		sections,
 		image: img,
-		zoom: 0.25,
+		zoom: 1,
 		offset: {
 			x: 0,
 			y: 0
@@ -249,17 +324,23 @@ const buildJigsaw = (img: HTMLImageElement) => {
 
 	for (let col = 0; col < tileInfo.cols; col++) {
 		for (let row = 0; row < tileInfo.rows; row++) {
+			const [tile, aabb] = createTile(col, row, offsets, colPaths, rowPaths, jigsaw);
 			sections.push({
-				offset: {
-					//x: col * 0.5 * TILE_BASE,
-					//y: row * 0.5 * TILE_BASE,
-					x: col * 10,// Math.random() * 1.5 * TILE_BASE * COLS,
-					y: row * 10,// Math.random() * 1.5 * TILE_BASE * ROWS,
-				},
-				tiles: [createTile(col, row, offsets, colPaths, rowPaths, jigsaw)],
+				offset: getSectionOffset(aabb, tileInfo),
+				tiles: [tile],
+				aabb
 			});
 		}
 	}
+	shuffleArray(sections);
+	jigsaw.zoom = Math.min(
+		canvas.width / tileInfo.totalWidth,
+		canvas.height / tileInfo.totalHeight,
+	);
+	jigsaw.offset = {
+		x: (canvas.width / jigsaw.zoom - tileInfo.totalWidth) / 2,
+		y: (canvas.height / jigsaw.zoom - tileInfo.totalHeight) / 2
+	};
 	calculateScaledImage(jigsaw);
 
 	drawJigsaw(jigsaw);
@@ -269,12 +350,14 @@ const buildJigsaw = (img: HTMLImageElement) => {
 
 		jigsaw.zoom *= 1 + e.deltaY / -1000;
 
-		jigsaw.zoom = Math.min(Math.max(0.125, jigsaw.zoom), 4);
+		const minZoom = Math.min(canvas.width / tileInfo.totalWidth, canvas.height / tileInfo.totalHeight);
+		const maxZoom = 4;
+
+		jigsaw.zoom = Math.min(Math.max(minZoom, jigsaw.zoom), maxZoom);
 
 		jigsaw.offset.x += e.offsetX * (1 - jigsaw.zoom / previousZoom) / jigsaw.zoom;
 		jigsaw.offset.y += e.offsetY * (1 - jigsaw.zoom / previousZoom) / jigsaw.zoom;
 		calculateScaledImage(jigsaw);
-		//drawJigsaw(jigsaw);
 	});
 
 	let moveCoords = {
@@ -316,14 +399,12 @@ const buildJigsaw = (img: HTMLImageElement) => {
 		if (dragging) {
 			jigsaw.offset.x = (moveCoords.originX + (e.offsetX - moveCoords.mouseX) / jigsaw.zoom);
 			jigsaw.offset.y = (moveCoords.originY + (e.offsetY - moveCoords.mouseY) / jigsaw.zoom);
-			//drawJigsaw(jigsaw);
 		}
 		if (!jigsaw.activeSection) {
 			return;
 		}
 		jigsaw.activeSection.offset.x = (moveCoords.originX + (e.offsetX - moveCoords.mouseX) / jigsaw.zoom);
 		jigsaw.activeSection.offset.y = (moveCoords.originY + (e.offsetY - moveCoords.mouseY) / jigsaw.zoom);
-		//drawJigsaw(jigsaw);
 	});
 	canvas.addEventListener("mouseup", (_: MouseEvent) => {
 		dragging = false;
@@ -343,13 +424,13 @@ const buildJigsaw = (img: HTMLImageElement) => {
 		if (foundSections.length) {
 			jigsaw.activeSection.offset = foundSections[0]!.offset;
 			for (let foundSection of foundSections) {
+				jigsaw.activeSection.aabb = joinAABB(jigsaw.activeSection.aabb, foundSection.aabb);
 				jigsaw.activeSection.tiles.push(...foundSection.tiles);
 				let index = jigsaw.sections.indexOf(foundSection);
 				jigsaw.sections.splice(index, 1);
 			}
 		}
 		jigsaw.activeSection = null;
-		//drawJigsaw(jigsaw);
 	});
 	document.addEventListener("keypress", (e: KeyboardEvent) => {
 		if (e.key === "w") {
@@ -364,13 +445,11 @@ const buildJigsaw = (img: HTMLImageElement) => {
 		if (e.key === "d") {
 			jigsaw.offset.x -= 10 / jigsaw.zoom;
 		}
-		//drawJigsaw(jigsaw);
 	});
 
 	window.addEventListener("resize", () => {
 		canvas.width = parseFloat(getComputedStyle(canvas).width);
 		canvas.height = parseFloat(getComputedStyle(canvas).height);
-		//drawJigsaw(jigsaw);
 	});
 };
 
@@ -426,15 +505,13 @@ const drawJigsaw = (jigsaw: Jigsaw) => {
 
 /*TODO:
 	outline of puzzle
-	bounding box for sections
-	placing sections randomly
 	limit boardspace / zoom
 	import/settings dialog
 	save state
 	sounds
 	anomiation?
 	rotation?
-	change mouse cursor
+	change mouse cursor (move, grab, grabbing)
 
 
 	QOL:
