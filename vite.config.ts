@@ -7,7 +7,6 @@ export default defineConfig({
 		outDir: '../dist',
 		emptyOutDir: true,
 		sourcemap: true,
-		minify: 'esbuild', // Use esbuild for minification (default)
 		assetsDir: 'assets',
 		rollupOptions: {
 			input: path.resolve(import.meta.dirname, 'src/index.html'),

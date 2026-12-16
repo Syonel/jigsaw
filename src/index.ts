@@ -112,7 +112,7 @@ document.getElementById("fileSelect")?.addEventListener("change", uploadImage);
 if (!document.fullscreenEnabled) {
 	document.getElementById("fullscreen")?.remove();
 } else {
-	document.getElementById("fullscreen")?.addEventListener("click", (e: MouseEvent) => {
+	document.getElementById("fullscreen")?.addEventListener("click", (_: MouseEvent) => {
 		if (!document.fullscreenElement) {
 			document.body.requestFullscreen();
 		} else {
