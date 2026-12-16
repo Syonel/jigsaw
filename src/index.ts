@@ -441,7 +441,7 @@ const buildJigsaw = async (imgArr: Uint8Array<ArrayBuffer>, state?: SaveState) =
 		originY: 0,
 	};
 	let dragging = false;
-	canvas.addEventListener("mousedown", (e: MouseEvent) => {
+	canvas.addEventListener("pointerdown", (e: PointerEvent) => {
 		for (let section of jigsaw.sections.toReversed()) {
 			for (let tile of section.tiles) {
 				let collision = ctx.isPointInPath(tile.path, e.offsetX / jigsaw.zoom - section.offset.x - jigsaw.offset.x, e.offsetY / jigsaw.zoom - section.offset.y - jigsaw.offset.y);
@@ -469,7 +469,7 @@ const buildJigsaw = async (imgArr: Uint8Array<ArrayBuffer>, state?: SaveState) =
 		};
 		dragging = true;
 	});
-	canvas.addEventListener("mousemove", (e: MouseEvent) => {
+	canvas.addEventListener("pointermove", (e: PointerEvent) => {
 		if (dragging) {
 			jigsaw.offset.x = (moveCoords.originX + (e.offsetX - moveCoords.mouseX) / jigsaw.zoom);
 			jigsaw.offset.y = (moveCoords.originY + (e.offsetY - moveCoords.mouseY) / jigsaw.zoom);
@@ -480,7 +480,7 @@ const buildJigsaw = async (imgArr: Uint8Array<ArrayBuffer>, state?: SaveState) =
 		jigsaw.activeSection.offset.x = (moveCoords.originX + (e.offsetX - moveCoords.mouseX) / jigsaw.zoom);
 		jigsaw.activeSection.offset.y = (moveCoords.originY + (e.offsetY - moveCoords.mouseY) / jigsaw.zoom);
 	});
-	const mouseUpEvent = (_: MouseEvent) => {
+	const mouseUpEvent = (_: PointerEvent) => {
 		dragging = false;
 		if (!jigsaw.activeSection) {
 			return;
@@ -510,8 +510,10 @@ const buildJigsaw = async (imgArr: Uint8Array<ArrayBuffer>, state?: SaveState) =
 		jigsaw.activeSection = null;
 		saveState(jigsaw);
 	};
-	canvas.addEventListener("mouseup", mouseUpEvent);
-	canvas.addEventListener("mouseleave", mouseUpEvent);
+	canvas.addEventListener("pointerup", mouseUpEvent);
+	canvas.addEventListener("pointercancel", mouseUpEvent);
+	canvas.addEventListener("pointerout", mouseUpEvent);
+	canvas.addEventListener("pointerleave", mouseUpEvent);
 	document.addEventListener("keypress", (e: KeyboardEvent) => {
 		if (e.key === "w") {
 			jigsaw.offset.y += 10 / jigsaw.zoom;
